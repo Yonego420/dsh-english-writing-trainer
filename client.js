@@ -2574,6 +2574,23 @@ window.__ModuleLoader__.load({
       .ew-empty{font-size:14px}
       .ew-empty h3{font-size:16px}
       .ew-bankCard{padding:14px 16px}
+      .ew-chartAnalysis{margin-top:16px;padding:16px 18px;border-radius:12px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 32%,var(--dsw-alias-border-l1));background:color-mix(in srgb,var(--dsw-alias-brand-primary) 5%,var(--dsw-alias-bg-base))}
+      .ew-chartHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+      .ew-chartKicker{font-size:11.5px;font-weight:700;letter-spacing:.6px;color:var(--dsw-alias-brand-primary)}
+      .ew-chartOverview{margin:0;font-size:14px;line-height:1.8;color:var(--dsw-alias-label-primary)}
+      .ew-chartKeys{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+      .ew-chartKey{padding:4px 8px;border-radius:7px;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l1);font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+      .ew-chartStep{margin-top:14px;padding-top:12px;border-top:1px dashed var(--dsw-alias-border-l1)}
+      .ew-chartStepTitle{font-size:13px;font-weight:700;color:var(--dsw-alias-brand-primary);margin-bottom:6px}
+      .ew-chartFocus{margin:0;font-size:13.5px;line-height:1.75;color:var(--dsw-alias-label-secondary)}
+      .ew-chartSummary{margin-top:8px;padding:9px 11px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 7%,var(--dsw-alias-bg-base));border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 25%,var(--dsw-alias-border-l1));font-size:13px;line-height:1.7;color:var(--dsw-alias-label-primary)}
+      .ew-chartSummary b{color:var(--dsw-alias-brand-primary)}
+      .ew-chartAngle{margin-top:8px;padding:9px 11px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
+      .ew-chartAngleTitle{font-size:13px;font-weight:650;margin-bottom:3px;color:var(--dsw-alias-label-primary)}
+      .ew-chartAngle p{margin:0;font-size:13px;line-height:1.7;color:var(--dsw-alias-label-secondary)}
+      .ew-chartExample{margin-top:8px;padding:9px 11px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary) 28%,var(--dsw-alias-border-l1));background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 5%,var(--dsw-alias-bg-base))}
+      .ew-chartExampleBar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--dsw-alias-label-secondary);margin-bottom:4px}
+      .ew-chartExample p{margin:0;font-family:ui-serif,Georgia,"Times New Roman",serif;font-size:13px;line-height:1.8;color:var(--dsw-alias-label-primary)}
       .ew-feedbackSection{margin-top:18px;padding-top:16px;border-top:1px solid var(--dsw-alias-border-l1)}
       .ew-sectionLabel{display:flex;align-items:center;gap:9px;font-size:12px;letter-spacing:.6px;font-weight:700;color:var(--dsw-alias-brand-primary);margin-bottom:10px}
       .ew-sectionNum{display:inline-grid;place-items:center;width:23px;height:23px;border-radius:7px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 12%,var(--dsw-alias-bg-base));font-size:10.5px;letter-spacing:0;color:var(--dsw-alias-brand-primary);flex:none}
@@ -3489,6 +3506,87 @@ window.__ModuleLoader__.load({
       return outcome.highScore ? t('label.highThisTime') : t('label.lowThisTime')
     }
 
+    function ChartAnalysis(props) {
+      const analysis = props.analysis
+      if (!analysis) return null
+      const keyPoints = Array.isArray(analysis.keyPoints) ? analysis.keyPoints.filter(Boolean) : []
+      const p1 = analysis.paragraph1 || {}
+      const p2 = analysis.paragraph2 || {}
+      const p3 = analysis.paragraph3 || {}
+      const angles = Array.isArray(p2.angles) ? p2.angles.filter(Boolean) : []
+      const example = (text) =>
+        text
+          ? h(
+              'div',
+              { className: 'ew-chartExample' },
+              h(
+                'div',
+                { className: 'ew-chartExampleBar' },
+                h('span', null, '英文示例'),
+                props.onCopy
+                  ? h(
+                      'button',
+                      { type: 'button', className: 'ew-link', onClick: () => props.onCopy(text) },
+                      '复制',
+                    )
+                  : null,
+              ),
+              h('p', null, text),
+            )
+          : null
+      return h(
+        'div',
+        { className: 'ew-chartAnalysis' },
+        h(
+          'div',
+          { className: 'ew-chartHead' },
+          h('span', { className: 'ew-chartKicker' }, '图表解析 · 写作思路'),
+          h('span', { className: 'ew-badge' }, 'AI 生成'),
+        ),
+        analysis.overview ? h('p', { className: 'ew-chartOverview' }, analysis.overview) : null,
+        keyPoints.length
+          ? h(
+              'div',
+              { className: 'ew-chartKeys' },
+              keyPoints.map((line, index) => h('span', { className: 'ew-chartKey', key: index }, line)),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'ew-chartStep' },
+          h('div', { className: 'ew-chartStepTitle' }, '第一段 · 图表描述'),
+          p1.focus ? h('p', { className: 'ew-chartFocus' }, p1.focus) : null,
+          p1.summarySentence
+            ? h('div', { className: 'ew-chartSummary' }, h('b', null, '总结句应写：'), p1.summarySentence)
+            : null,
+          example(p1.example),
+        ),
+        h(
+          'div',
+          { className: 'ew-chartStep' },
+          h('div', { className: 'ew-chartStepTitle' }, '第二段 · 原因分析'),
+          p2.focus ? h('p', { className: 'ew-chartFocus' }, p2.focus) : null,
+          angles.map((row, index) =>
+            h(
+              'div',
+              { className: 'ew-chartAngle', key: index },
+              row.angle ? h('div', { className: 'ew-chartAngleTitle' }, row.angle) : null,
+              row.explanation ? h('p', null, row.explanation) : null,
+              example(row.example),
+            ),
+          ),
+          example(p2.example),
+        ),
+        h(
+          'div',
+          { className: 'ew-chartStep' },
+          h('div', { className: 'ew-chartStepTitle' }, '第三段 · 评论 / 建议 / 预测'),
+          p3.focus ? h('p', { className: 'ew-chartFocus' }, p3.focus) : null,
+          example(p3.example),
+        ),
+      )
+    }
+
     function FeedbackCard(props) {
       const feedback = props.feedback
       const item = props.item
@@ -3531,6 +3629,7 @@ window.__ModuleLoader__.load({
         ),
         note ? h('p', { className: 'ew-feedbackNote' + noteClass }, note) : null,
         local ? h('p', { className: 'ew-bankSub', style: { marginBottom: 10 } }, t('label.localNotice')) : null,
+        h(ChartAnalysis, { analysis: feedback.chartAnalysis, onCopy: props.onCopy }),
         h(
           'div',
           { className: 'ew-feedbackSection' },
@@ -3777,6 +3876,7 @@ window.__ModuleLoader__.load({
           ? h('pre', { className: 'ew-answer' }, entry.text)
           : h('p', { className: 'ew-bankSub' }, '这条记录没有保存作答原文。'),
         fb.summary ? h('p', { className: 'ew-archiveSummary' }, fb.summary) : null,
+        h(ChartAnalysis, { analysis: fb.chartAnalysis, onCopy: props.onCopy }),
         sections.length
           ? h(
               'div',

@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 export const inject = ['llm', 'webServer']
 
 const PREFIX = '/english-writing'
-const BUILD = 'v1'
+const BUILD = 'v2'
 const REQUEST_TIMEOUT_MS = 150000
 
 /* Training progress lives in a file under DSH_HOME, so it follows the machine
@@ -138,6 +138,43 @@ async function writeState(input) {
   return state
 }
 
+/* 远程访问（公网隧道/手机网络）下，一次偶发的连接抖动或模型偶发的非 JSON 输出
+ * 就会让面板退化成「本地诊断」。这里对可恢复的失败重试一次，并把失败原因写进
+ * 插件日志（~/.dsh/logs/dsh-english-writing-trainer.log），便于事后定位。 */
+function isRetryable(error) {
+  const message = String((error && error.message) || error || '')
+  return /超时|timeout|空内容|empty|LLM_ERROR|ECONN|ETIMEDOUT|network|fetch failed|429|502|503/i.test(message)
+}
+
+async function completeWithRetry(ctx, system, user, maxTokens, images = []) {
+  let lastResult = null
+  let lastError = null
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const startedAt = Date.now()
+    try {
+      const result = await complete(ctx, system, user, maxTokens, images)
+      if (result.parsed) {
+        if (attempt > 1) {
+          console.log(`[english-writing] 第 ${attempt} 次尝试成功，耗时 ${Date.now() - startedAt}ms`)
+        }
+        return result
+      }
+      lastResult = result
+      lastError = null
+      console.log(
+        `[english-writing] 第 ${attempt} 次输出不是合法 JSON（${Date.now() - startedAt}ms，${String(result.raw || '').length} 字符，finish=${result.finishKind || 'none'}），准备重试`,
+      )
+    } catch (error) {
+      lastError = error
+      console.log(`[english-writing] 第 ${attempt} 次调用失败（${Date.now() - startedAt}ms）：${error && error.message}`)
+      if (!isRetryable(error)) throw error
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 800))
+  }
+  if (lastResult) return lastResult
+  throw lastError || new Error('模型调用失败')
+}
+
 async function pickModel(ctx) {
   try {
     const selection = ctx.get('agentDefaultModel')?.currentSelection?.()
@@ -245,7 +282,7 @@ async function complete(ctx, system, user, maxTokens, images = []) {
       `模型返回了空内容（finish=${finishKind || 'none'}${used}）。请稍后重试，或在设置中换一个模型。`,
     )
   }
-  return { raw: text, parsed: extractJson(text), provider, model }
+  return { raw: text, parsed: extractJson(text), provider, model, finishKind }
 }
 
 function clamp(value, min, max) {
@@ -330,6 +367,54 @@ function normalizeSections(input) {
     }))
 }
 
+function normalizeChartAnalysis(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const p1 = input.paragraph1 && typeof input.paragraph1 === 'object' ? input.paragraph1 : {}
+  const p2 = input.paragraph2 && typeof input.paragraph2 === 'object' ? input.paragraph2 : {}
+  const p3 = input.paragraph3 && typeof input.paragraph3 === 'object' ? input.paragraph3 : {}
+  const angles = Array.isArray(p2.angles)
+    ? p2.angles
+        .filter((row) => row && typeof row === 'object')
+        .slice(0, 6)
+        .map((row) => ({
+          angle: textOf(row.angle || row.name),
+          explanation: textOf(row.explanation || row.logic),
+          example: textOf(row.example),
+        }))
+        .filter((row) => row.angle || row.explanation || row.example)
+    : []
+  const analysis = {
+    overview: textOf(input.overview),
+    keyPoints: listOf(input.keyPoints).slice(0, 6),
+    paragraph1: {
+      focus: textOf(p1.focus),
+      summarySentence: textOf(p1.summarySentence || p1.summary),
+      example: textOf(p1.example),
+    },
+    paragraph2: {
+      focus: textOf(p2.focus),
+      angles,
+      example: textOf(p2.example),
+    },
+    paragraph3: {
+      focus: textOf(p3.focus),
+      example: textOf(p3.example),
+    },
+  }
+  const hasContent =
+    analysis.overview ||
+    analysis.keyPoints.length ||
+    analysis.paragraph1.focus ||
+    analysis.paragraph1.summarySentence ||
+    analysis.paragraph1.example ||
+    analysis.paragraph2.focus ||
+    analysis.paragraph2.angles.length ||
+    analysis.paragraph2.example ||
+    analysis.paragraph3.focus ||
+    analysis.paragraph3.example
+  return hasContent ? analysis : null
+}
+
 function normalizeEvaluation(parsed, maxScore) {
   const rawScore = Number(parsed && parsed.score)
   const score = Number.isFinite(rawScore) ? roundHalf(clamp(rawScore, 0, maxScore)) : null
@@ -344,6 +429,7 @@ function normalizeEvaluation(parsed, maxScore) {
     rubric: normalizeRubric(parsed && parsed.rubric, maxScore),
     strengths: listOf(parsed && parsed.strengths).slice(0, 6),
     issues: normalizeIssues(parsed && parsed.issues),
+    chartAnalysis: normalizeChartAnalysis(parsed && parsed.chartAnalysis),
     revised: textOf(parsed && parsed.revised),
     reusable: normalizeReusable(parsed && parsed.reusable),
     sectionComments: normalizeSections(parsed && parsed.sectionComments),
@@ -362,6 +448,7 @@ function topicBrief(topic) {
   if (topic.title) lines.push(`英文标题：${topic.title}`)
   if (topic.directions) lines.push(`题目说明：${topic.directions}`)
   if (Array.isArray(topic.data) && topic.data.length) lines.push(`图表数据：${topic.data.join('；')}`)
+  if (topic.chart) lines.push(`图表结构化数据：${JSON.stringify(topic.chart)}`)
   if (topic.scenario) lines.push(`情景：${topic.scenario}`)
   if (topic.recipient) lines.push(`写作对象：${topic.recipient}`)
   if (Array.isArray(topic.keyPoints) && topic.keyPoints.length) lines.push(`内容要点：${topic.keyPoints.join('；')}`)
@@ -396,6 +483,20 @@ function segmentPrompt(body) {
     kind === 'translation'
       ? '理解 4 分、中文表达 4 分、衔接 3 分、语言规范 4 分'
       : '内容达成 3 分、组织衔接 2 分、语言准确 3 分、词汇句式 2 分'
+  const chartInstruction =
+    kind === 'big'
+      ? '\n请先完成“图表分析与写作思路”，再批改本段。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—5 条关键数据特征、第一段应围绕哪些方面描写及总结句应写什么信息、第二段至少 3 个原因分析角度、第三段评论/建议/预测的方向；每一部分都要给出英文示例。'
+      : ''
+  const chartField =
+    kind === 'big'
+      ? '  "chartAnalysis": {\n' +
+        '    "overview": "图表主要内容：总体趋势、最值、对比、变化幅度",\n' +
+        '    "keyPoints": ["关键数据特征 1", "关键数据特征 2", "关键数据特征 3"],\n' +
+        '    "paragraph1": {"focus": "第一段应围绕哪些方面描写", "summarySentence": "第一段总结句应写什么信息", "example": "英文示例句"},\n' +
+        '    "paragraph2": {"focus": "第二段原因分析的总思路", "angles": [{"angle": "经济角度", "explanation": "为什么从这个角度分析", "example": "英文示例句"}], "example": "英文段落示例"},\n' +
+        '    "paragraph3": {"focus": "第三段评论/建议/预测应围绕什么", "example": "英文示例句"}\n' +
+        '  },\n'
+      : ''
   return `请批改一份考研英语二的分段练习。
 
 【训练项目】${ITEM_LABEL[itemId] || itemId}
@@ -418,6 +519,7 @@ ${text}
 2. 问题句与修改：issues 每一条给出原句、问题、修改建议和修改示例。
 3. 可复用逻辑与句式：reusable 按使用场景分类，至少包含 3 类。写作类必须包含“动态数据变化幅度较大时如何描述”“两个数据对比明显时如何描述”，并根据本段需要补充原因、建议、结论等场景；每条写清 situation（中文场景）、logic（中文逻辑）、expression（英文句式框架/表达）、meaning、usage。
 4. 参考修改文：revised 必须是完整修改后的本段，保留学生原意并达到 8 分以上水平，不要只给零散句子。
+${chartInstruction}
 只输出以下 JSON：
 {
   "score": 0-${maxScore} 的数字,
@@ -427,7 +529,7 @@ ${text}
   "strengths": ["做得好的地方，最多 4 条"],
   "issues": [{"quote":"学生原句","problem":"问题","fix":"修改建议","example":"修改后的完整句子"}],
   "reusable": [{"situation":"动态数据变化幅度较大","logic":"先总述变化方向，再用 from...to... 给出幅度","expression":"X witnessed a dramatic increase from A to B.","meaning":"X 从 A 大幅增长到 B","usage":"描述图表中变化最显著的数据"}],
-  "revised": "完整修改后的本段",
+${chartField}  "revised": "完整修改后的本段",
   "nextStep": "换题后最该练的一个点"
 }`
 }
@@ -443,6 +545,20 @@ function fullPrompt(body) {
       : kind === 'small'
         ? '内容要点 4 分、格式与语域 2 分、语言准确 2 分、衔接与得体 2 分'
         : '内容完整性 5 分、组织衔接 4 分、语言准确 3 分、词汇句式 3 分'
+  const chartInstruction =
+    kind === 'big'
+      ? '\n请先完成“图表分析与写作思路”，再批改全文。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—5 条关键数据特征、第一段应围绕哪些方面描写及总结句应写什么信息、第二段至少 3 个原因分析角度、第三段评论/建议/预测的方向；每一部分都要给出英文示例。'
+      : ''
+  const chartField =
+    kind === 'big'
+      ? '  "chartAnalysis": {\n' +
+        '    "overview": "图表主要内容：总体趋势、最值、对比、变化幅度",\n' +
+        '    "keyPoints": ["关键数据特征 1", "关键数据特征 2", "关键数据特征 3"],\n' +
+        '    "paragraph1": {"focus": "第一段应围绕哪些方面描写", "summarySentence": "第一段总结句应写什么信息", "example": "英文示例句"},\n' +
+        '    "paragraph2": {"focus": "第二段原因分析的总思路", "angles": [{"angle": "经济角度", "explanation": "为什么从这个角度分析", "example": "英文示例句"}], "example": "英文段落示例"},\n' +
+        '    "paragraph3": {"focus": "第三段评论/建议/预测应围绕什么", "example": "英文示例句"}\n' +
+        '  },\n'
+      : ''
   return `请按考研英语二整篇评分标准批改下面这份完整作答。
 
 【题型】${KIND_LABEL[kind] || kind}
@@ -461,6 +577,7 @@ ${text}
 2. 问题句与修改：issues 每一条给出原句、问题、修改建议和修改示例。
 3. 可复用逻辑与句式：reusable 按使用场景分类，至少包含 4 类。必须包含“动态数据变化幅度较大时如何描述”“两个数据对比明显时如何描述”，并补充原因分析、建议/结论等场景；每条写清 situation（中文场景）、logic（中文逻辑）、expression（英文句式框架/表达）、meaning、usage。
 4. 参考修改文：revised 必须是完整修改后的全文，保留学生原意并达到高分水平，不要只列关键句。
+${chartInstruction}
 只输出以下 JSON：
 {
   "score": 0-${maxScore} 的数字,
@@ -471,7 +588,7 @@ ${text}
   "strengths": ["优点，最多 4 条"],
   "issues": [{"quote":"学生原句","problem":"问题","fix":"修改建议","example":"修改后的完整句子"}],
   "reusable": [{"situation":"两个数据对比明显","logic":"先并列两组数据，再用 while/whereas 形成对比","expression":"A stood at X, whereas B remained at Y.","meaning":"A 为 X，而 B 仅为 Y","usage":"描述两个对象差距明显的数据"}],
-  "revised": "完整修改后的全文",
+${chartField}  "revised": "完整修改后的全文",
   "nextStep": "下一阶段最该补的一个点"
 }`
 }
@@ -485,7 +602,7 @@ async function evaluate(ctx, body) {
   const maxScore = mode === 'full' ? (kind === 'small' ? 10 : 15) : kind === 'translation' ? 15 : 10
   const promptBody = { ...body, text }
   const prompt = mode === 'full' ? fullPrompt(promptBody) : segmentPrompt(promptBody)
-  const result = await complete(ctx, SYSTEM_EVALUATOR, prompt, mode === 'full' ? 3200 : 2400)
+  const result = await completeWithRetry(ctx, SYSTEM_EVALUATOR, prompt, mode === 'full' ? 3200 : 2400)
   return {
     mode,
     kind,
@@ -652,7 +769,7 @@ async function generateTopic(ctx, body) {
 }
 饼图请把 chart 写成 {"type":"pie","labels":[...],"values":[...],"unit":"%"}；折线图请把 type 写成 "line"，双轴时给 series 加 "axis":"right"。`
   const suffix = avoid.length ? `\n请避开这些已有题目：${avoid.join('；')}` : ''
-  const result = await complete(ctx, SYSTEM_TOPIC, prompt + suffix, 1600)
+  const result = await completeWithRetry(ctx, SYSTEM_TOPIC, prompt + suffix, 1600)
   if (!result.parsed) throw new Error('题目生成结果不是合法 JSON，请重试。')
   return {
     topic: normalizeGeneratedTopic(result.parsed, kind),
