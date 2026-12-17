@@ -3510,37 +3510,13 @@ window.__ModuleLoader__.load({
       const analysis = props.analysis
       if (!analysis) return null
       const keyPoints = Array.isArray(analysis.keyPoints) ? analysis.keyPoints.filter(Boolean) : []
-      const p1 = analysis.paragraph1 || {}
-      const p2 = analysis.paragraph2 || {}
-      const p3 = analysis.paragraph3 || {}
-      const angles = Array.isArray(p2.angles) ? p2.angles.filter(Boolean) : []
-      const example = (text) =>
-        text
-          ? h(
-              'div',
-              { className: 'ew-chartExample' },
-              h(
-                'div',
-                { className: 'ew-chartExampleBar' },
-                h('span', null, '英文示例'),
-                props.onCopy
-                  ? h(
-                      'button',
-                      { type: 'button', className: 'ew-link', onClick: () => props.onCopy(text) },
-                      '复制',
-                    )
-                  : null,
-              ),
-              h('p', null, text),
-            )
-          : null
       return h(
         'div',
         { className: 'ew-chartAnalysis' },
         h(
           'div',
           { className: 'ew-chartHead' },
-          h('span', { className: 'ew-chartKicker' }, '图表解析 · 写作思路'),
+          h('span', { className: 'ew-chartKicker' }, '图表解析'),
           h('span', { className: 'ew-badge' }, 'AI 生成'),
         ),
         analysis.overview ? h('p', { className: 'ew-chartOverview' }, analysis.overview) : null,
@@ -3551,39 +3527,6 @@ window.__ModuleLoader__.load({
               keyPoints.map((line, index) => h('span', { className: 'ew-chartKey', key: index }, line)),
             )
           : null,
-        h(
-          'div',
-          { className: 'ew-chartStep' },
-          h('div', { className: 'ew-chartStepTitle' }, '第一段 · 图表描述'),
-          p1.focus ? h('p', { className: 'ew-chartFocus' }, p1.focus) : null,
-          p1.summarySentence
-            ? h('div', { className: 'ew-chartSummary' }, h('b', null, '总结句应写：'), p1.summarySentence)
-            : null,
-          example(p1.example),
-        ),
-        h(
-          'div',
-          { className: 'ew-chartStep' },
-          h('div', { className: 'ew-chartStepTitle' }, '第二段 · 原因分析'),
-          p2.focus ? h('p', { className: 'ew-chartFocus' }, p2.focus) : null,
-          angles.map((row, index) =>
-            h(
-              'div',
-              { className: 'ew-chartAngle', key: index },
-              row.angle ? h('div', { className: 'ew-chartAngleTitle' }, row.angle) : null,
-              row.explanation ? h('p', null, row.explanation) : null,
-              example(row.example),
-            ),
-          ),
-          example(p2.example),
-        ),
-        h(
-          'div',
-          { className: 'ew-chartStep' },
-          h('div', { className: 'ew-chartStepTitle' }, '第三段 · 评论 / 建议 / 预测'),
-          p3.focus ? h('p', { className: 'ew-chartFocus' }, p3.focus) : null,
-          example(p3.example),
-        ),
       )
     }
 
