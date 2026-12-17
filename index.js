@@ -372,50 +372,11 @@ function normalizeSections(input) {
 
 function normalizeChartAnalysis(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
-  const p1 = input.paragraph1 && typeof input.paragraph1 === 'object' ? input.paragraph1 : {}
-  const p2 = input.paragraph2 && typeof input.paragraph2 === 'object' ? input.paragraph2 : {}
-  const p3 = input.paragraph3 && typeof input.paragraph3 === 'object' ? input.paragraph3 : {}
-  const angles = Array.isArray(p2.angles)
-    ? p2.angles
-        .filter((row) => row && typeof row === 'object')
-        .slice(0, 6)
-        .map((row) => ({
-          angle: textOf(row.angle || row.name),
-          explanation: textOf(row.explanation || row.logic),
-          example: textOf(row.example),
-        }))
-        .filter((row) => row.angle || row.explanation || row.example)
-    : []
   const analysis = {
     overview: textOf(input.overview),
     keyPoints: listOf(input.keyPoints).slice(0, 6),
-    paragraph1: {
-      focus: textOf(p1.focus),
-      summarySentence: textOf(p1.summarySentence || p1.summary),
-      example: textOf(p1.example),
-    },
-    paragraph2: {
-      focus: textOf(p2.focus),
-      angles,
-      example: textOf(p2.example),
-    },
-    paragraph3: {
-      focus: textOf(p3.focus),
-      example: textOf(p3.example),
-    },
   }
-  const hasContent =
-    analysis.overview ||
-    analysis.keyPoints.length ||
-    analysis.paragraph1.focus ||
-    analysis.paragraph1.summarySentence ||
-    analysis.paragraph1.example ||
-    analysis.paragraph2.focus ||
-    analysis.paragraph2.angles.length ||
-    analysis.paragraph2.example ||
-    analysis.paragraph3.focus ||
-    analysis.paragraph3.example
-  return hasContent ? analysis : null
+  return analysis.overview || analysis.keyPoints.length ? analysis : null
 }
 
 function normalizeEvaluation(parsed, maxScore) {
@@ -488,16 +449,13 @@ function segmentPrompt(body) {
       : '内容达成 3 分、组织衔接 2 分、语言准确 3 分、词汇句式 2 分'
   const chartInstruction =
     kind === 'big'
-      ? '\n请先完成“图表分析与写作思路”，再批改本段。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—4 条关键数据特征（每条一句话）、第一段应围绕哪些方面描写及总结句应写什么信息、第二段 3 个原因分析角度（每个角度配一句英文示例）、第三段评论/建议/预测的方向；各部分的英文示例控制在一句话左右，不要输出多余解释。'
+      ? '\n请先完成“图表内容分析”，再批改本段。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）和 3—4 条关键数据特征（每条一句话）；不要输出写作思路、原因角度、建议或英文示例。'
       : ''
   const chartField =
     kind === 'big'
       ? '  "chartAnalysis": {\n' +
         '    "overview": "图表主要内容：总体趋势、最值、对比、变化幅度",\n' +
-        '    "keyPoints": ["关键数据特征 1", "关键数据特征 2", "关键数据特征 3"],\n' +
-        '    "paragraph1": {"focus": "第一段应围绕哪些方面描写", "summarySentence": "第一段总结句应写什么信息", "example": "英文示例句"},\n' +
-        '    "paragraph2": {"focus": "第二段原因分析的总思路", "angles": [{"angle": "经济角度", "explanation": "为什么从这个角度分析", "example": "英文示例句"}], "example": "英文段落示例"},\n' +
-        '    "paragraph3": {"focus": "第三段评论/建议/预测应围绕什么", "example": "英文示例句"}\n' +
+        '    "keyPoints": ["关键数据特征 1", "关键数据特征 2", "关键数据特征 3"]\n' +
         '  },\n'
       : ''
   return `请批改一份考研英语二的分段练习。
@@ -550,16 +508,13 @@ function fullPrompt(body) {
         : '内容完整性 5 分、组织衔接 4 分、语言准确 3 分、词汇句式 3 分'
   const chartInstruction =
     kind === 'big'
-      ? '\n请先完成“图表分析与写作思路”，再批改全文。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—4 条关键数据特征（每条一句话）、第一段应围绕哪些方面描写及总结句应写什么信息、第二段 3 个原因分析角度（每个角度配一句英文示例）、第三段评论/建议/预测的方向；各部分的英文示例控制在一句话左右，不要输出多余解释。'
+      ? '\n请先完成“图表内容分析”，再批改全文。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）和 3—4 条关键数据特征（每条一句话）；不要输出写作思路、原因角度、建议或英文示例。'
       : ''
   const chartField =
     kind === 'big'
       ? '  "chartAnalysis": {\n' +
         '    "overview": "图表主要内容：总体趋势、最值、对比、变化幅度",\n' +
-        '    "keyPoints": ["关键数据特征 1", "关键数据特征 2", "关键数据特征 3"],\n' +
-        '    "paragraph1": {"focus": "第一段应围绕哪些方面描写", "summarySentence": "第一段总结句应写什么信息", "example": "英文示例句"},\n' +
-        '    "paragraph2": {"focus": "第二段原因分析的总思路", "angles": [{"angle": "经济角度", "explanation": "为什么从这个角度分析", "example": "英文示例句"}], "example": "英文段落示例"},\n' +
-        '    "paragraph3": {"focus": "第三段评论/建议/预测应围绕什么", "example": "英文示例句"}\n' +
+        '    "keyPoints": ["关键数据特征 1", "关键数据特征 2", "关键数据特征 3"]\n' +
         '  },\n'
       : ''
   return `请按考研英语二整篇评分标准批改下面这份完整作答。
