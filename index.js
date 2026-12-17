@@ -152,7 +152,10 @@ async function completeWithRetry(ctx, system, user, maxTokens, images = []) {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const startedAt = Date.now()
     try {
-      const result = await complete(ctx, system, user, maxTokens, images)
+      // A truncated JSON response means the model ran out of output budget.
+      // Retry the second pass with a larger budget instead of replaying the same cap.
+      const attemptTokens = attempt === 1 ? maxTokens : Math.max(maxTokens, 10000)
+      const result = await complete(ctx, system, user, attemptTokens, images)
       if (result.parsed) {
         if (attempt > 1) {
           console.log(`[english-writing] 第 ${attempt} 次尝试成功，耗时 ${Date.now() - startedAt}ms`)
@@ -485,7 +488,7 @@ function segmentPrompt(body) {
       : '内容达成 3 分、组织衔接 2 分、语言准确 3 分、词汇句式 2 分'
   const chartInstruction =
     kind === 'big'
-      ? '\n请先完成“图表分析与写作思路”，再批改本段。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—5 条关键数据特征、第一段应围绕哪些方面描写及总结句应写什么信息、第二段至少 3 个原因分析角度、第三段评论/建议/预测的方向；每一部分都要给出英文示例。'
+      ? '\n请先完成“图表分析与写作思路”，再批改本段。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—4 条关键数据特征（每条一句话）、第一段应围绕哪些方面描写及总结句应写什么信息、第二段 3 个原因分析角度（每个角度配一句英文示例）、第三段评论/建议/预测的方向；各部分的英文示例控制在一句话左右，不要输出多余解释。'
       : ''
   const chartField =
     kind === 'big'
@@ -517,7 +520,7 @@ ${text}
 请严格按以下四个部分组织内容：
 1. 判分点与优点：rubric 逐项给分，strengths 写做得好的地方。
 2. 问题句与修改：issues 每一条给出原句、问题、修改建议和修改示例。
-3. 可复用逻辑与句式：reusable 按使用场景分类，至少包含 3 类。写作类必须包含“动态数据变化幅度较大时如何描述”“两个数据对比明显时如何描述”，并根据本段需要补充原因、建议、结论等场景；每条写清 situation（中文场景）、logic（中文逻辑）、expression（英文句式框架/表达）、meaning、usage。
+3. 可复用逻辑与句式：reusable 写 3—5 条，按使用场景分类。写作类必须包含“动态数据变化幅度较大时如何描述”“两个数据对比明显时如何描述”，并根据本段需要补充原因、建议、结论等场景；每条写清 situation（中文场景）、logic（中文逻辑）、expression（英文句式框架/表达）、meaning、usage。
 4. 参考修改文：revised 必须是完整修改后的本段，保留学生原意并达到 8 分以上水平，不要只给零散句子。
 ${chartInstruction}
 只输出以下 JSON：
@@ -547,7 +550,7 @@ function fullPrompt(body) {
         : '内容完整性 5 分、组织衔接 4 分、语言准确 3 分、词汇句式 3 分'
   const chartInstruction =
     kind === 'big'
-      ? '\n请先完成“图表分析与写作思路”，再批改全文。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—5 条关键数据特征、第一段应围绕哪些方面描写及总结句应写什么信息、第二段至少 3 个原因分析角度、第三段评论/建议/预测的方向；每一部分都要给出英文示例。'
+      ? '\n请先完成“图表分析与写作思路”，再批改全文。chartAnalysis 必须包含：图表主要内容（总体趋势、最值、对比、变化幅度）、3—4 条关键数据特征（每条一句话）、第一段应围绕哪些方面描写及总结句应写什么信息、第二段 3 个原因分析角度（每个角度配一句英文示例）、第三段评论/建议/预测的方向；各部分的英文示例控制在一句话左右，不要输出多余解释。'
       : ''
   const chartField =
     kind === 'big'
@@ -575,7 +578,7 @@ ${text}
 请严格按以下四个部分组织内容：
 1. 判分点与优点：rubric 逐项给分，sectionComments 逐段评价，strengths 写优点。
 2. 问题句与修改：issues 每一条给出原句、问题、修改建议和修改示例。
-3. 可复用逻辑与句式：reusable 按使用场景分类，至少包含 4 类。必须包含“动态数据变化幅度较大时如何描述”“两个数据对比明显时如何描述”，并补充原因分析、建议/结论等场景；每条写清 situation（中文场景）、logic（中文逻辑）、expression（英文句式框架/表达）、meaning、usage。
+3. 可复用逻辑与句式：reusable 写 4—5 条，按使用场景分类。必须包含“动态数据变化幅度较大时如何描述”“两个数据对比明显时如何描述”，并补充原因分析、建议/结论等场景；每条写清 situation（中文场景）、logic（中文逻辑）、expression（英文句式框架/表达）、meaning、usage。
 4. 参考修改文：revised 必须是完整修改后的全文，保留学生原意并达到高分水平，不要只列关键句。
 ${chartInstruction}
 只输出以下 JSON：
@@ -602,7 +605,8 @@ async function evaluate(ctx, body) {
   const maxScore = mode === 'full' ? (kind === 'small' ? 10 : 15) : kind === 'translation' ? 15 : 10
   const promptBody = { ...body, text }
   const prompt = mode === 'full' ? fullPrompt(promptBody) : segmentPrompt(promptBody)
-  const result = await completeWithRetry(ctx, SYSTEM_EVALUATOR, prompt, mode === 'full' ? 3200 : 2400)
+  const tokenBudget = kind === 'big' ? (mode === 'full' ? 10000 : 9000) : mode === 'full' ? 6000 : 5000
+  const result = await completeWithRetry(ctx, SYSTEM_EVALUATOR, prompt, tokenBudget)
   return {
     mode,
     kind,
